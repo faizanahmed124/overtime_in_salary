@@ -17,7 +17,10 @@ doc_events = {
         "on_cancel": "overtime_in_salary.overtime_in_salary.utils.salary_triggers.on_additional_salary_change",
     },
     "Salary Structure Assignment": {
-        "validate": "overtime_in_salary.overtime_in_salary.employee_salary_info.validate_assignment_change"
+        "validate": [
+            "overtime_in_salary.overtime_in_salary.employee_salary_info.validate_assignment_change",
+            "overtime_in_salary.overtime_in_salary.assignment_base.set_base_from_employee",
+        ]
     },
     "Employee": {
         "validate": "overtime_in_salary.overtime_in_salary.utils.employee_eobi.validate",
