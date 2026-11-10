@@ -33,6 +33,7 @@ override_doctype_class = {
 doctype_js = {
     "Salary Slip": "public/js/salary_slip.js",
     "Employee": "public/js/employee.js",
+    "Salary Structure Assignment": "public/js/salary_structure_assignment.js",
 }
 
 
