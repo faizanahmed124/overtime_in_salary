@@ -21,6 +21,14 @@ def _safe_fn(prefix, name):
     return (prefix + re.sub(r"[^a-z0-9]", "_", name.lower().strip()))[:52]
 
 
+def _comp_label(component):
+    """Column heading of a salary component: its abbr, without the automatic '_1', '_2' ...
+    suffix. The same component of different companies / accounts (Admin, Selling, Production)
+    gets the same label, so they are shown as one column (EOBI_3 -> EOBI)."""
+    abbr = frappe.db.get_value("Salary Component", component, "salary_component_abbr", cache=True)
+    return re.sub(r"_\d+$", "", abbr or component)
+
+
 def _build_conditions(filters):
     cond = "ss.docstatus = 1"
     if filters.get("company"):
@@ -160,20 +168,25 @@ def get_data(filters):
     )
 
     # ── 3. Collect unique component lists (in order seen) ─────────
+    # (components are identified by their abbr label: all companies' versions of a component
+    #  are one entry)
     earn_comps, ded_comps = [], []
     seen_e, seen_d = set(), set()
     for c in comp_rows:
-        if c.parentfield == "earnings" and c.salary_component not in seen_e:
-            earn_comps.append(c.salary_component)
-            seen_e.add(c.salary_component)
-        elif c.parentfield == "deductions" and c.salary_component not in seen_d:
-            ded_comps.append(c.salary_component)
-            seen_d.add(c.salary_component)
+        label = _comp_label(c.salary_component)
+        if c.parentfield == "earnings" and label not in seen_e:
+            earn_comps.append(label)
+            seen_e.add(label)
+        elif c.parentfield == "deductions" and label not in seen_d:
+            ded_comps.append(label)
+            seen_d.add(label)
 
-    # ── 4. dept → component → amount lookup ──────────────────────
+    # ── 4. dept → component label → amount lookup (versions of a component are added) ──
     dept_comp = {}
     for c in comp_rows:
-        dept_comp.setdefault(c.department, {})[(c.salary_component, c.parentfield)] = flt(c.amount)
+        key = (_comp_label(c.salary_component), c.parentfield)
+        by_comp = dept_comp.setdefault(c.department, {})
+        by_comp[key] = by_comp.get(key, 0) + flt(c.amount)
 
     # ── 5. Enrich base records ────────────────────────────────────
     for r in base:
