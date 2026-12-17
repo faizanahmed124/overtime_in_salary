@@ -5,6 +5,14 @@ from decimal import Decimal, ROUND_HALF_UP
 from hrms.payroll.doctype.salary_slip.salary_slip import SalarySlip
 
 
+# Is branch ke employees ki Less Duty Hours (LDH) count nahi hoti (na deduction, na overtime se adjustment)
+NO_LDH_BRANCHES = {"managerialstaff", "permanentstaffwithoutovertime"}
+
+
+def _branch_key(name):
+    return "".join(ch for ch in (name or "").lower() if ch.isalnum())
+
+
 def round_to_two_decimals(value):
     d = Decimal(str(value)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
     return float(d)
@@ -45,6 +53,10 @@ def apply_employee_eobi(doc, employee):
     Structures are shared between employees, so the slip's EOBI deduction is aligned here:
     not applicable -> 0, applicable -> the employee's amount (row added if the structure lacks it)."""
     target = flt(employee.custom_eobi_amount) if employee.custom_eobi_applicable else 0
+
+    # Daily Wages: pehli half (1-15) ki slip mein EOBI deduct nahi hoga
+    if (employee.employment_type or "").upper().strip() == "DAILY WAGES" and getdate(doc.end_date).day <= 15:
+        target = 0
 
     rows = [r for r in doc.get("deductions") if "EOBI" in (r.salary_component or "").upper()]
     if not rows:
@@ -91,6 +103,8 @@ def calculate_overtime(doc, method):
     income_tax_amount = flt(employee.custom_income_tax_amount) or 0
     emp_type = (employee.employment_type or "").upper().strip()
     is_permanent = emp_type == "PERMANENT"
+    # LDH sirf permanent employees ki count hoti hai, in 2 branches ko chhor kar
+    ldh_applies = is_permanent and _branch_key(employee.branch) not in NO_LDH_BRANCHES
 
     # ================================
     # HELPER: only rows that count in ERPNext totals
@@ -213,6 +227,8 @@ def calculate_overtime(doc, method):
     # Half Day attendance is excluded from both: it is already paid at half
     # salary above, and its auto-generated 7.5 "less duty hours" would
     # otherwise deduct the same time a second time.
+    # LDH sirf ldh_applies wale employees ki hoti hai (permanent, Managerial Staff aur
+    # Permanent Staff Without Overtime branch ko chhor kar).
     # ================================
     overtime_allowed = bool(employee.custom_allow_overtime)
 
@@ -228,7 +244,7 @@ def calculate_overtime(doc, method):
         """, (doc.employee, doc.start_date, doc.end_date))[0][0] or 0)
 
     ldh = 0
-    if is_permanent:
+    if ldh_applies:
         ldh = flt(frappe.db.sql("""
             SELECT COALESCE(SUM(custom_less_duty_hour),0)
             FROM `tabAttendance`

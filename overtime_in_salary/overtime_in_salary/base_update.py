@@ -4,9 +4,10 @@ from frappe.utils import flt
 
 def get_base_for_employee(employment_type, ctc, custom_basic_pay):
     """PERMANENT -> CTC, DAILY WAGES -> Basic Pay. None when the type has no mapping."""
-    if employment_type == "PERMANENT":
+    emp_type = (employment_type or "").upper().strip()
+    if emp_type == "PERMANENT":
         return ctc
-    if employment_type == "DAILY WAGES":
+    if emp_type == "DAILY WAGES":
         return custom_basic_pay
     return None
 
@@ -73,19 +74,16 @@ def update_all_salary_structure_assignments():
             skipped_count += 1
             continue
 
-        new_base = None
-        if emp.employment_type == "PERMANENT":
-            new_base = emp.ctc
-        elif emp.employment_type == "DAILY WAGES":
-            new_base = emp.custom_basic_pay
+        new_base = get_base_for_employee(emp.employment_type, emp.ctc, emp.custom_basic_pay)
 
-        if new_base is None:
+        # no mapping for this type, or an empty/zero amount: never wipe an existing base
+        if not flt(new_base):
             skipped_count += 1
             continue
 
         try:
             frappe.db.set_value(
-                "Salary Structure Assignment", a.name, "base", new_base, update_modified=False
+                "Salary Structure Assignment", a.name, "base", flt(new_base), update_modified=False
             )
             updated_count += 1
         except Exception as e:

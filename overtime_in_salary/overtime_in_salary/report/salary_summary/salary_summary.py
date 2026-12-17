@@ -1,6 +1,6 @@
 import re
 import frappe
-from frappe.utils import flt
+from frappe.utils import flt, fmt_money
 
 
 def execute(filters=None):
@@ -19,6 +19,27 @@ def execute(filters=None):
 def _safe_fn(prefix, name):
     """Salary component name → safe fieldname  e.g. 'Basic Pay' → 'e_basic_pay'"""
     return (prefix + re.sub(r"[^a-z0-9]", "_", name.lower().strip()))[:52]
+
+
+def _is_arrear(comp):
+    return (comp or "").strip().lower() == "arrear"
+
+
+def _is_basic(comp):
+    return "basic" in (comp or "").lower()
+
+
+def _paid_salary_sql():
+    """Paid Salary = sirf Salary Slip ke rounded_total ka sum."""
+    return "IFNULL(ss.rounded_total, 0)"
+
+def _round_row(r):
+    """Saari amounts poore rupay mein (round off)."""
+    for k, v in list(r.items()):
+        if k in ("department", "total_employees"):
+            continue
+        if isinstance(v, (int, float)) or v.__class__.__name__ == "Decimal":
+            r[k] = round(flt(v))
 
 
 def _build_conditions(filters):
@@ -68,11 +89,15 @@ def get_columns(records, earn_comps, ded_comps):
         if has_val(fn):
             col = {"label": comp, "fieldname": fn,
                    "fieldtype": "Currency", "width": 140, "precision": 0}
-            # Arrear is shown after Gross Salary, not with the other earnings
-            if comp.strip().lower() == "arrear":
+            # Arrear Gross Salary ke baad aata hai
+            if _is_arrear(comp):
                 arrear_cols.append(col)
             else:
                 cols.append(col)
+
+    # Custom Allowance (earning — custom field on Salary Slip)
+    cols.append({"label": "Allowance", "fieldname": "custom_allowance",
+                 "fieldtype": "Currency", "width": 130, "precision": 0})
 
     # OT Amount (custom field on Salary Slip)
     if has_val("ot_amount"):
@@ -112,6 +137,7 @@ def get_columns(records, earn_comps, ded_comps):
 # ─────────────────────────────────────────────────────────────────
 def get_data(filters):
     cond = _build_conditions(filters)
+    paid_sql = _paid_salary_sql()
 
     # ── 1. Base department totals ─────────────────────────────────
     base = frappe.db.sql(
@@ -120,11 +146,12 @@ def get_data(filters):
             IFNULL(ss.department, '— No Department —')      AS department,
             COUNT(DISTINCT ss.employee)                      AS total_employees,
             SUM(IFNULL(ss.custom_overtime_amount, 0))        AS ot_amount,
+            SUM(IFNULL(ss.custom_allowance, 0))              AS custom_allowance,
             SUM(IFNULL(ss.gross_pay, 0))                     AS gross_salary,
             SUM(IFNULL(ss.total_deduction, 0))               AS total_deductions,
             SUM(IFNULL(ss.custom_incone_tax_amount, 0))      AS custom_income_tax,
             SUM(IFNULL(ss.custom_less_duty_hours_amount, 0)) AS less_duty_hours,
-            SUM(IFNULL(NULLIF(ss.rounded_total,0), ss.net_pay)) AS net_salary
+            SUM({paid_sql})                                  AS net_salary
         FROM `tabSalary Slip` ss
         LEFT JOIN `tabEmployee` e ON e.name = ss.employee
         WHERE {cond}
@@ -182,12 +209,21 @@ def get_data(filters):
             r[_safe_fn("e_", comp)] = flt(dept_comp.get(d, {}).get((comp, "earnings"), 0))
         for comp in ded_comps:
             r[_safe_fn("d_", comp)] = flt(dept_comp.get(d, {}).get((comp, "deductions"), 0))
+        # Gross Salary = Basic Salary + OT Amount
+        basic_comps = [c for c in earn_comps if _is_basic(c)]
+        if basic_comps:
+            basic = sum(flt(r.get(_safe_fn("e_", c))) for c in basic_comps)
+        else:
+            basic = flt(r.gross_salary)
+        r["gross_salary"] = basic + flt(r.ot_amount)
+        _round_row(r)
 
     # ── 6. Grand Total ────────────────────────────────────────────
     grand = {
         "department":       "<b>Grand Total</b>",
         "total_employees":  sum(r.total_employees or 0  for r in base),
         "ot_amount":          sum(flt(r.ot_amount)          for r in base),
+        "custom_allowance":   sum(flt(r.custom_allowance)   for r in base),
         "gross_salary":       sum(flt(r.gross_salary)       for r in base),
         "total_deductions":   sum(flt(r.total_deductions)   for r in base),
         "custom_income_tax":  sum(flt(r.custom_income_tax)  for r in base),
@@ -201,6 +237,7 @@ def get_data(filters):
         fn = _safe_fn("d_", comp)
         grand[fn] = sum(flt(r.get(fn)) for r in base)
 
+    _round_row(grand)
     base.append(grand)
     return base, earn_comps, ded_comps
 
@@ -240,10 +277,11 @@ def get_report_summary(data):
     currency = frappe.defaults.get_global_default("currency") or "PKR"
 
     def card(value, label, dtype, indicator, curr=None):
-        c = {"value": value, "label": label, "datatype": dtype, "indicator": indicator}
-        if curr:
-            c["currency"] = curr
-        return c
+        if dtype == "Currency":
+            # round off: "Rs 80,397,454" (bina .00 ke)
+            value = fmt_money(round(flt(value)), precision=0, currency=curr)
+            dtype = "Data"
+        return {"value": value, "label": label, "datatype": dtype, "indicator": indicator}
 
     summary = [card(grand.get("total_employees", 0), "Total Employees", "Int", "blue")]
 
