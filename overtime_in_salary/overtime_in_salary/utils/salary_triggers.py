@@ -22,6 +22,10 @@ def bulk_recalculate_selected_slips(names):
 	for name in names:
 		try:
 			doc = frappe.get_doc("Salary Slip", name)
+			if doc.docstatus != 0:
+				failed += 1
+				errors.append(f"{name}: Submitted or cancelled salary slips cannot be updated")
+				continue
 
 			if doc.docstatus == 1:
 				doc.flags.ignore_validate_update_after_submit = True

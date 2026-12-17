@@ -76,13 +76,14 @@ def update_all_salary_structure_assignments():
 
         new_base = get_base_for_employee(emp.employment_type, emp.ctc, emp.custom_basic_pay)
 
-        if new_base is None:
+        # no mapping for this type, or an empty/zero amount: never wipe an existing base
+        if not flt(new_base):
             skipped_count += 1
             continue
 
         try:
             frappe.db.set_value(
-                "Salary Structure Assignment", a.name, "base", new_base, update_modified=False
+                "Salary Structure Assignment", a.name, "base", flt(new_base), update_modified=False
             )
             updated_count += 1
         except Exception as e:
