@@ -40,11 +40,20 @@ def set_working_and_payment_days(doc):
     doc.custom_leave_with_pay = flt(row[1])
     doc.payment_days = doc.total_working_days + doc.custom_leave_with_pay
 
+def is_daily_wages_first_half(doc, employee):
+    """Daily Wages: the first half (slip ending on or before the 15th) carries no EOBI and no income tax."""
+    return (employee.employment_type or "").upper().strip() == "DAILY WAGES" and getdate(doc.end_date).day <= 15
+
+
 def apply_employee_eobi(doc, employee):
     """The Employee form (EOBI Applicable + EOBI Amount) is the source of truth for EOBI.
     Structures are shared between employees, so the slip's EOBI deduction is aligned here:
     not applicable -> 0, applicable -> the employee's amount (row added if the structure lacks it)."""
     target = flt(employee.custom_eobi_amount) if employee.custom_eobi_applicable else 0
+
+    # Daily Wages: pehli half (1-15) ki slip mein EOBI deduct nahi hoga
+    if is_daily_wages_first_half(doc, employee):
+        target = 0
 
     rows = [r for r in doc.get("deductions") if "EOBI" in (r.salary_component or "").upper()]
     if not rows:
@@ -89,6 +98,11 @@ def calculate_overtime(doc, method):
     employee = frappe.get_doc("Employee", doc.employee)
     apply_employee_eobi(doc, employee)
     income_tax_amount = flt(employee.custom_income_tax_amount) or 0
+    # Daily Wages: pehli half (1-15) ki slip mein income tax bhi deduct nahi hoga (EOBI ki tarah)
+    doc.flags.zero_income_tax = is_daily_wages_first_half(doc, employee)
+    if doc.flags.zero_income_tax:
+        income_tax_amount = 0
+        doc.custom_incone_tax_amount = 0
     emp_type = (employee.employment_type or "").upper().strip()
     is_permanent = emp_type == "PERMANENT"
 
@@ -399,6 +413,12 @@ class CustomSalarySlip(SalarySlip):
         if actual_start and getdate(actual_start) > getdate(start_date):
             start_date = actual_start
         return super().get_employee_attendance(start_date, end_date)
+
+    def _validate_links(self):
+        super()._validate_links()
+        # Income Tax is fetched from the Employee on every save; keep it 0 on a Daily Wages first-half slip
+        if self.flags.get("zero_income_tax"):
+            self.custom_incone_tax_amount = 0
 
     def validate(self):
         # Run the full original validation + calculation first
